@@ -34,6 +34,10 @@ function setExpr(result: ExpressionResult, baseKey: string, value: number): void
  */
 export function computeExpressions(arkit: Record<string, number>): ExpressionResult {
   const result: ExpressionResult = {};
+  // 每帧先清零，防止阈值以下沿用上一次的表情。
+  for (const keys of Object.values(EXPRESSION_KEYS)) {
+    for (const key of keys) setExpr(result, key, 0);
+  }
 
   // ── Angry（生气） ──
   const browDownLeft = arkit.browDownLeft ?? 0;

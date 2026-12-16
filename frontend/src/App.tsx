@@ -10,6 +10,7 @@ import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import VrmModel from './components/VrmModel';
 import ArkitsDriver from './components/ArkitsDriver';
+import CameraPreview from './components/CameraPreview';
 import LocalArkitsSimulator from './components/LocalArkitsSimulator';
 import type { ArkitsFrame } from './components/VrmModel';
 
@@ -105,6 +106,7 @@ export default function App() {
       </div>
 
       {/* ── 数据源 ── */}
+      {onlineMode && <CameraPreview />}
       {onlineMode ? (
         <ArkitsDriver serverUrl={SERVER_URL} frameRef={frameRef} />
       ) : (

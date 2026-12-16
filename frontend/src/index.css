@@ -23,3 +23,36 @@ body {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
 }
+
+.camera-preview {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  overflow: hidden;
+  border: 1px solid #ffffff29;
+  border-radius: 12px;
+  color: #ecf2f5;
+  background: #101318ed;
+  box-shadow: 0 4px 18px #0004;
+  font: 13px system-ui, sans-serif;
+}
+.camera-preview canvas {
+  display: block;
+  width: clamp(190px, 24vw, 360px);
+  height: auto;
+}
+.camera-preview div { display: flex; gap: 6px; align-items: center; padding: 6px 8px; }
+.camera-preview span { margin-right: auto; font-size: 12px; }
+.camera-preview button {
+  cursor: pointer;
+  background: #ffffff16;
+  color: inherit;
+  border: 0;
+  padding: 5px 9px;
+  border-radius: 6px;
+}
+.camera-preview button[aria-pressed="true"] { color: #78ffe1; background: #19463e; }
+.camera-preview button:hover { filter: brightness(1.3); }
+@media (max-width: 900px) {
+  .camera-preview { top: 76px; }
+}

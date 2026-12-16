@@ -459,24 +459,26 @@ def calc_all_arkit_coefficients(smooth_mesh_mock):
     return computed_bs
 
 
+ARKIT_KEYS = (
+    "eyeBlinkLeft", "eyeLookDownLeft", "eyeLookInLeft", "eyeLookOutLeft",
+    "eyeLookUpLeft", "eyeSquintLeft", "eyeWideLeft", "eyeBlinkRight",
+    "eyeLookDownRight", "eyeLookInRight", "eyeLookOutRight", "eyeLookUpRight",
+    "eyeSquintRight", "eyeWideRight", "jawForward", "jawLeft",
+    "jawRight", "jawOpen", "mouthClose", "mouthFunnel",
+    "mouthPucker", "mouthLeft", "mouthRight", "mouthSmileLeft",
+    "mouthSmileRight", "mouthFrownLeft", "mouthFrownRight", "mouthDimpleLeft",
+    "mouthDimpleRight", "mouthStretchLeft", "mouthStretchRight", "mouthRollLower",
+    "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper", "mouthPressLeft",
+    "mouthPressRight", "mouthLowerDownLeft", "mouthLowerDownRight", "mouthUpperUpLeft",
+    "mouthUpperUpRight", "browDownLeft", "browDownRight", "browInnerUp",
+    "browOuterUpLeft", "browOuterUpRight", "cheekPuff", "cheekSquintLeft",
+    "cheekSquintRight", "noseSneerLeft", "noseSneerRight", "tongueOut"
+)
+
+
 def get_expression_vector(bs_dict):
     """获取标准ARKit表情向量"""
-    standard_keys = [
-        "eyeBlinkLeft", "eyeLookDownLeft", "eyeLookInLeft", "eyeLookOutLeft",
-        "eyeLookUpLeft", "eyeSquintLeft", "eyeWideLeft", "eyeBlinkRight",
-        "eyeLookDownRight", "eyeLookInRight", "eyeLookOutRight", "eyeLookUpRight",
-        "eyeSquintRight", "eyeWideRight", "jawForward", "jawLeft",
-        "jawRight", "jawOpen", "mouthClose", "mouthFunnel",
-        "mouthPucker", "mouthLeft", "mouthRight", "mouthSmileLeft",
-        "mouthSmileRight", "mouthFrownLeft", "mouthFrownRight", "mouthDimpleLeft",
-        "mouthDimpleRight", "mouthStretchLeft", "mouthStretchRight", "mouthRollLower",
-        "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper", "mouthPressLeft",
-        "mouthPressRight", "mouthLowerDownLeft", "mouthLowerDownRight", "mouthUpperUpLeft",
-        "mouthUpperUpRight", "browDownLeft", "browDownRight", "browInnerUp",
-        "browOuterUpLeft", "browOuterUpRight", "cheekPuff", "cheekSquintLeft",
-        "cheekSquintRight", "noseSneerLeft", "noseSneerRight", "tongueOut"
-    ]
-    return [bs_dict.get(k, 0.0) for k in standard_keys]
+    return [bs_dict.get(k, 0.0) for k in ARKIT_KEYS]
 
 
 def is_calibrated():

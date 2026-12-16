@@ -4,6 +4,8 @@
 // - 将数据写入共享 ref，供 VrmModel 每帧消费
 // - 显示连接状态
 import React, { useEffect, useRef, useState } from 'react';
+import { roundVowel, detectPout, relativeHead, naturalFace, gaze, openEyeBaseline } from '../utils/motion';
+import { train, poses, personalize } from '../utils/personalize';
 import { io, Socket } from 'socket.io-client';
 import type { ArkitsFrame } from './VrmModel';
 
@@ -17,6 +19,28 @@ interface Props {
 const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
   const [status, setStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
   const socketRef = useRef<Socket | null>(null);
+
+  const lipSamples = useRef<number[]>([]);
+  const eyeSamples = useRef<number[][]>([[], []]);
+  const eyeCenter = useRef({ x: 0, y: 0 });
+  const origin = useRef<ArkitsFrame['head'] | null>(null);
+  const profile = useRef<ReturnType<typeof train> | null>(null);
+  const session = useRef<{ step: number, start: number, samples: ArkitsFrame[][] } | null>(null);
+  const [hint, setHint] = useState('');
+  const [fps, setFps] = useState(0);
+  const [training, setTraining] = useState(false);
+
+  function toggleTraining() {
+    if (session.current) {
+      session.current = null;
+      setTraining(false);
+      setHint(profile.current ? '已校准' : '');
+      return;
+    }
+    session.current = { step: 0, start: performance.now(), samples: poses.map(() => []) };
+    setTraining(true);
+    setHint('1/' + poses.length + ' ' + poses[0].label);
+  }
 
   useEffect(() => {
     const socket: Socket = io(serverUrl, {
@@ -33,10 +57,71 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
       setStatus('connected');
     });
 
-    // 接收后端推送的面部数据帧
+    let count = 0;
+    let last = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      setFps(Math.round(count * 1000 / (now - last)));
+      count = 0;
+      last = now;
+      if (session.current && now - session.current.start > 4500) {
+        session.current = null;
+        setTraining(false);
+        setHint('采样不足，请正对镜头重试');
+      }
+    }, 1000);
+
     socket.on('face_data', (data: ArkitsFrame) => {
-      // 直接写入 ref，不触发 React 重渲染（高频数据 30~60fps）
-      frameRef.current = data;
+      count++;
+      if (!origin.current || Boolean(origin.current.translation) !== Boolean(data.head.translation)) {
+        origin.current = data.head;
+        eyeSamples.current = [[], []];
+        lipSamples.current = [];
+      }
+      const run = session.current;
+      if (run) {
+        const now = performance.now();
+        const elapsed = now - run.start;
+        // 留出动作切换时间，只学习保持阶段。
+        const frames = run.samples[run.step];
+        if (elapsed >= 900) frames.push(data);
+        if (elapsed >= 2000 && frames.length >= 6) {
+          run.step++;
+          run.start = now;
+          if (run.step === poses.length) {
+            profile.current = train(run.samples);
+            const rest = run.samples[0];
+            const looks = rest.map(f => gaze(f.blendshapes));
+            const mid = (axis: 'x' | 'y') => looks.map(v => v[axis]).sort((a,b) => a-b)[Math.floor(looks.length / 2)];
+            eyeCenter.current = { x: mid('x'), y: mid('y') };
+            origin.current = { ...rest[Math.floor(rest.length / 2)].head, rotation: profile.current.center };
+            session.current = null;
+            setTraining(false);
+            setHint('已校准');
+          } else {
+            setHint((run.step + 1) + '/' + poses.length + ' ' + poses[run.step].label);
+          }
+        }
+      }
+      const face = profile.current ? personalize(data, profile.current).blendshapes
+        : openEyeBaseline(data.blendshapes, eyeSamples.current);
+      const ratio = data.head.lipRatio;
+      const samples = lipSamples.current;
+      if (ratio && samples.length < 36 && (face.jawOpen ?? 0) < 0.18 &&
+          Math.max(face.mouthSmileLeft, face.mouthSmileRight, face.mouthPucker) < 0.3) {
+        samples.push(ratio);
+        samples.sort((a, b) => a - b);
+      }
+      const rest = profile.current?.lipRest || samples[Math.floor(samples.length / 2)];
+      const combined = detectPout(face, ratio, rest, profile.current?.lipSpan);
+      frameRef.current = {
+        timestamp: data.timestamp,
+        head: relativeHead(data.head, origin.current),
+        blendshapes: {
+          ...naturalFace(combined, eyeCenter.current),
+          roundVowel: roundVowel(face, data.head.lipOpening, ratio, rest),
+        },
+      };
     });
 
     socket.on('disconnect', (reason) => {
@@ -50,6 +135,7 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
     });
 
     return () => {
+      window.clearInterval(timer);
       socket.removeAllListeners();
       socket.disconnect();
     };
@@ -87,10 +173,22 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
         }}
       />
       {status === 'connected'
-        ? '面部追踪已连接'
+        ? (fps ? '面捕 ' + fps + ' FPS' : '等待人脸')
         : status === 'connecting'
           ? '连接中...'
           : '未连接'}
+      <strong aria-live="polite">{hint}</strong>
+      <button disabled={training || !fps} onClick={() => { origin.current = null; }}>头部回中</button>
+      <button disabled={!training && !fps} onClick={toggleTraining}>
+        {training ? '取消' : '个人校准'}
+      </button>
+      {!training && hint && <button onClick={() => {
+        eyeCenter.current = { x: 0, y: 0 };
+        eyeSamples.current = [[], []];
+        lipSamples.current = [];
+        profile.current = null;
+        setHint('');
+      }}>重置</button>}
     </div>
   );
 };

@@ -9,12 +9,16 @@ import React, { useRef, useMemo, useEffect } from 'react';
 import { useFrame, useLoader } from '@react-three/fiber';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, type VRM } from '@pixiv/three-vrm';
+import { avatarPout, smoothFace } from '../utils/motion';
 import { computeExpressions } from '../utils/arkitsToExpression';
 import * as THREE from 'three';
 
 export interface HeadPose {
   rotation: { x: number; y: number; z: number };
   position: number[];
+  translation?: number[];
+  lipRatio?: number;
+  lipOpening?: number;
 }
 
 export interface ArkitsFrame {
@@ -115,7 +119,12 @@ const VrmModel: React.FC<Props> = ({ url, onVrmReady, frameRef }) => {
   const registeredExpressions = useRef<Set<string>>(new Set());
   const morphMappings = useRef<MorphMapping[]>([]);
   const boneDrivers = useRef<Map<string, Array<{ node: THREE.Object3D; axis: string; maxAngle: number; defaultValue: number }>>>(new Map());
-  const debugFrameCount = useRef(0);
+  const renderedFace = useRef<Record<string, number>>({});
+  const motion = useMemo(() => ({
+    offset: new THREE.Vector3(), target: new THREE.Vector3(),
+    rotation: new THREE.Quaternion(), part: new THREE.Quaternion(),
+    angles: new THREE.Euler(0, 0, 0, 'YXZ'),
+  }), []);
 
   useEffect(() => {
     if (!vrm) return;
@@ -230,9 +239,9 @@ const VrmModel: React.FC<Props> = ({ url, onVrmReady, frameRef }) => {
     if (!vrm) return;
 
     const frame = frameRef.current;
+    const blendshapes = frame ? smoothFace(renderedFace.current, frame.blendshapes, delta) : {};
 
     if (frame) {
-      const { blendshapes } = frame;
 
       // ─── 方案 A：expressionManager ───
       if (useExpressionManager.current) {
@@ -261,23 +270,27 @@ const VrmModel: React.FC<Props> = ({ url, onVrmReady, frameRef }) => {
         }
       }
 
-      // ─── 头部旋转 ───
-      const { rotation } = frame.head;
-      const humanoid = vrm.humanoid;
-      if (humanoid?.humanBones) {
-        const headBone = humanoid.humanBones.head?.node;
-        const neckBone = humanoid.humanBones.neck?.node;
-        if (headBone) {
-          headBone.rotation.set(rotation.x, rotation.y, rotation.z);
-        }
-        if (neckBone) {
-          neckBone.rotation.set(rotation.x * 0.5, rotation.y * 0.5, rotation.z * 0.3);
-        }
-        humanoid.update();
-      }
+      // VRM0 场景绕 Y 转了半圈，局部 X、Z 轴与相机坐标相反。
+      const { rotation, position } = frame.head;
+      motion.target.fromArray(position);
+      motion.offset.lerp(motion.target, 1 - Math.exp(-delta / 0.075));
+      const { x, y, z } = motion.offset;
+      vrm.scene.position.set(x * 0.78, y, z * 0.8);
+      const rig = vrm.humanoid;
+      const chest = rig.getNormalizedBoneNode('chest');
+      const neck = rig.getNormalizedBoneNode('neck');
+      const head = rig.getNormalizedBoneNode('head');
+      // 胸部随身体侧倾或前倾，用头颈补偿倾角，视线保持指向目标。
+      const lean = chest ? x * 0.65 : 0;
+      const pitch = chest ? -z * 0.55 : 0;
+      chest?.rotation.set(pitch, rotation.y * 0.10, lean, 'YXZ');
+      motion.angles.set(-rotation.x, rotation.y, -rotation.z, 'YXZ');
+      motion.rotation.setFromEuler(motion.angles);
+      if (chest) motion.rotation.premultiply(motion.part.copy(chest.quaternion).invert());
+      const alpha = 1 - Math.exp(-delta / 0.042);
+      neck?.quaternion.slerp(motion.part.identity().slerp(motion.rotation, 0.32), alpha);
+      head?.quaternion.slerp(motion.part.identity().slerp(motion.rotation, neck ? 0.68 : 1), alpha);
     }
-
-    debugFrameCount.current++;
 
     // ⚠️ 调用 vrm.update(delta)，内部处理 expressionManager + humanoid
     vrm.update(delta);
@@ -285,9 +298,10 @@ const VrmModel: React.FC<Props> = ({ url, onVrmReady, frameRef }) => {
 
     // ─── 方案 B：morph target 直驱 —— 必须在 vrm.update() 之后执行 ───
     if (frame && morphMappings.current.length > 0 && !useExpressionManager.current) {
-      const { blendshapes } = frame;
-      const expressions = computeExpressions(blendshapes);
-      const allValues: Record<string, number> = { ...blendshapes, ...expressions };
+      // 原生 ARKit 模型已有眼、眉、嘴的独立形变，避免再叠一层情绪预设。
+      const native = morphMappings.current.some(m => m.nameToIndex.has('eyeBlinkLeft') && m.nameToIndex.has('jawOpen'));
+      const expressions = native ? {} : computeExpressions(blendshapes);
+      const allValues = native ? avatarPout(blendshapes) : { ...blendshapes, ...expressions };
 
       for (const mapping of morphMappings.current) {
         const arr = mapping.mesh.morphTargetInfluences!;
