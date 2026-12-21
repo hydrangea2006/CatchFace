@@ -9,16 +9,26 @@ import { train, poses, personalize } from '../utils/personalize';
 import { io, Socket } from 'socket.io-client';
 import type { ArkitsFrame } from './VrmModel';
 
+const calibrationUrl = '/__catchface/calibration';
+type Calibration = {
+  origin: ArkitsFrame['head'] | null;
+  eyeCenter: { x: number; y: number };
+  profile: ReturnType<typeof train> | null;
+};
+
 interface Props {
+  hideControls?: boolean;
   /** 后端 WebSocket 地址，例如 "http://localhost:5000" */
   serverUrl: string;
   /** 共享引用：ArkitsDriver 写入 → VrmModel useFrame 读取 */
   frameRef: React.RefObject<ArkitsFrame | null>;
 }
 
-const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
+const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef, hideControls }) => {
   const [status, setStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
-  const socketRef = useRef<Socket | null>(null);
+  const recenter = useRef(false);
+  const pending = useRef(Promise.resolve());
+  const [syncError, setSyncError] = useState(false);
 
   const lipSamples = useRef<number[]>([]);
   const eyeSamples = useRef<number[][]>([[], []]);
@@ -29,6 +39,20 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
   const [hint, setHint] = useState('');
   const [fps, setFps] = useState(0);
   const [training, setTraining] = useState(false);
+
+  function publishCalibration() {
+    const state: Calibration = {
+      origin: origin.current, eyeCenter: eyeCenter.current, profile: profile.current,
+    };
+    pending.current = pending.current.then(async () => {
+      const response = await fetch(calibrationUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state),
+      });
+      setSyncError(response.status !== 204);
+    }).catch(() => setSyncError(true));
+  }
 
   function toggleTraining() {
     if (session.current) {
@@ -50,7 +74,18 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
       reconnectionDelay: 1000,
     });
 
-    socketRef.current = socket;
+    const updates = new EventSource(calibrationUrl);
+    updates.onmessage = event => {
+      const state: Calibration = JSON.parse(event.data);
+      origin.current = state.origin;
+      eyeCenter.current = state.eyeCenter;
+      profile.current = state.profile;
+      eyeSamples.current = [[], []];
+      lipSamples.current = [];
+      if (!session.current) setHint(state.profile ? '已校准' : '');
+    };
+    updates.onerror = () => setSyncError(true);
+    updates.onopen = () => setSyncError(false);
 
     socket.on('connect', () => {
       console.log('[ArkitsDriver] 已连接:', serverUrl);
@@ -73,10 +108,14 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
 
     socket.on('face_data', (data: ArkitsFrame) => {
       count++;
-      if (!origin.current || Boolean(origin.current.translation) !== Boolean(data.head.translation)) {
+      if (recenter.current || !origin.current || Boolean(origin.current.translation) !== Boolean(data.head.translation)) {
         origin.current = data.head;
         eyeSamples.current = [[], []];
         lipSamples.current = [];
+        if (recenter.current) {
+          recenter.current = false;
+          publishCalibration();
+        }
       }
       const run = session.current;
       if (run) {
@@ -95,6 +134,7 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
             const mid = (axis: 'x' | 'y') => looks.map(v => v[axis]).sort((a,b) => a-b)[Math.floor(looks.length / 2)];
             eyeCenter.current = { x: mid('x'), y: mid('y') };
             origin.current = { ...rest[Math.floor(rest.length / 2)].head, rotation: profile.current.center };
+            publishCalibration();
             session.current = null;
             setTraining(false);
             setHint('已校准');
@@ -135,11 +175,14 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
     });
 
     return () => {
+      updates.close();
       window.clearInterval(timer);
       socket.removeAllListeners();
       socket.disconnect();
     };
   }, [serverUrl, frameRef]);
+
+  if (hideControls) return null;
 
   return (
     <div
@@ -178,7 +221,8 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
           ? '连接中...'
           : '未连接'}
       <strong aria-live="polite">{hint}</strong>
-      <button disabled={training || !fps} onClick={() => { origin.current = null; }}>头部回中</button>
+      {syncError && <span role="alert">校准同步失败</span>}
+      <button disabled={training || !fps} onClick={() => { recenter.current = true; }}>头部回中</button>
       <button disabled={!training && !fps} onClick={toggleTraining}>
         {training ? '取消' : '个人校准'}
       </button>
@@ -187,6 +231,7 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef }) => {
         eyeSamples.current = [[], []];
         lipSamples.current = [];
         profile.current = null;
+        publishCalibration();
         setHint('');
       }}>重置</button>}
     </div>

@@ -16,6 +16,7 @@ import type { ArkitsFrame } from './components/VrmModel';
 
 // ── 后端 WebSocket 地址（在线模式时使用）──
 const SERVER_URL = 'http://localhost:5000';
+const obsMode = 'obsstudio' in window || new URLSearchParams(window.location.search).get('obs') === '1';
 
 function LoadingFallback() {
   return (
@@ -31,7 +32,8 @@ export default function App() {
   const frameRef = useRef<ArkitsFrame | null>(null);
 
   // 模式：true = 在线（WebSocket），false = 本地模拟
-  const [onlineMode, setOnlineMode] = useState(false);
+  const [onlineSelected, setOnlineMode] = useState(false);
+  const onlineMode = obsMode || onlineSelected;
 
   return (
     <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
@@ -58,7 +60,7 @@ export default function App() {
       </Canvas>
 
       {/* ── 模式切换按钮 ── */}
-      <div
+      {!obsMode && <div
         style={{
           position: 'absolute',
           bottom: 16,
@@ -103,12 +105,12 @@ export default function App() {
         >
           🌐 在线驱动
         </button>
-      </div>
+      </div>}
 
       {/* ── 数据源 ── */}
-      {onlineMode && <CameraPreview />}
+      {onlineMode && !obsMode && <CameraPreview />}
       {onlineMode ? (
-        <ArkitsDriver serverUrl={SERVER_URL} frameRef={frameRef} />
+        <ArkitsDriver serverUrl={SERVER_URL} frameRef={frameRef} hideControls={obsMode} />
       ) : (
         <LocalArkitsSimulator frameRef={frameRef} enabled={true} />
       )}
