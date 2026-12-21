@@ -3,42 +3,12 @@
 // 交叉淡入淡出：表情之间平滑过渡，无"闪回"/"闪现"间隙
 import React, { useEffect, useRef } from 'react';
 import type { ArkitsFrame } from './VrmModel';
+import { blankBlendshapes, type Preset } from '../utils/obs';
 
 interface Props {
   frameRef: React.RefObject<ArkitsFrame | null>;
   enabled: boolean;
-}
-
-/** 完整的 ARkit blendshapes 默认模板（52 个参数，全部为 0） */
-function blankBlendshapes(): Record<string, number> {
-  return {
-    eyeBlinkLeft: 0, eyeBlinkRight: 0,
-    eyeLookDownLeft: 0, eyeLookDownRight: 0,
-    eyeLookInLeft: 0, eyeLookInRight: 0,
-    eyeLookOutLeft: 0, eyeLookOutRight: 0,
-    eyeLookUpLeft: 0, eyeLookUpRight: 0,
-    eyeSquintLeft: 0, eyeSquintRight: 0,
-    eyeWideLeft: 0, eyeWideRight: 0,
-    browDownLeft: 0, browDownRight: 0,
-    browInnerUp: 0,
-    browOuterUpLeft: 0, browOuterUpRight: 0,
-    jawOpen: 0,
-    jawForward: 0, jawLeft: 0, jawRight: 0,
-    mouthClose: 0, mouthFunnel: 0, mouthPucker: 0,
-    mouthLeft: 0, mouthRight: 0,
-    mouthSmileLeft: 0, mouthSmileRight: 0,
-    mouthFrownLeft: 0, mouthFrownRight: 0,
-    mouthStretchLeft: 0, mouthStretchRight: 0,
-    mouthDimpleLeft: 0, mouthDimpleRight: 0,
-    mouthPressLeft: 0, mouthPressRight: 0,
-    mouthRollLower: 0, mouthRollUpper: 0,
-    mouthShrugLower: 0, mouthShrugUpper: 0,
-    mouthUpperUpLeft: 0, mouthUpperUpRight: 0,
-    mouthLowerDownLeft: 0, mouthLowerDownRight: 0,
-    cheekPuff: 0, cheekSquintLeft: 0, cheekSquintRight: 0,
-    noseSneerLeft: 0, noseSneerRight: 0,
-    tongueOut: 0,
-  };
+  preset?: Preset;
 }
 
 /** 表情预设 */
@@ -114,46 +84,35 @@ const EXPRESSION_PRESETS: Array<{ name: string; bs: Record<string, number> }> = 
 const HOLD_DURATION = 2000;      // 表情稳定保持 ms
 const TRANSITION_DURATION = 600;  // 淡入淡出过渡 ms
 
-const LocalArkitsSimulator: React.FC<Props> = ({ frameRef, enabled }) => {
+const LocalArkitsSimulator: React.FC<Props> = ({ frameRef, enabled, preset }) => {
   const frameIdRef = useRef<number>(0);
 
   useEffect(() => {
     if (!enabled) return;
 
-    let currentIndex = 0;
-    let switchTime = performance.now();
-    // 上一帧实际输出——用于平滑 lerp
-    const prevBs = blankBlendshapes();
-    // 当前"稳定态"的目标值——切换后作为 lerp 的起点
-    const stableBs = blankBlendshapes();
-    let debugOnce = true;
+    if (preset && preset !== 'live' && preset !== 'loop') {
+      const index = { neutral: 0, blink: 1, jaw: 2, smile: 3, pout: 7 }[preset];
+      frameRef.current = {
+        timestamp: Date.now(),
+        head: { rotation: { x: 0, y: 0, z: 0 }, position: [0, 0, 0] },
+        blendshapes: { ...blankBlendshapes, ...EXPRESSION_PRESETS[index].bs },
+      };
+      return () => { frameRef.current = null; };
+    }
 
-    console.log('[LocalArkitsSimulator] 🚀 启动本地模拟模式');
-    console.log(
-      '[LocalArkitsSimulator] 预设序列:',
-      EXPRESSION_PRESETS.map((p, i) => `${i}:${p.name}`).join(' → ')
-    );
+    const start = performance.now();
+    const duration = HOLD_DURATION + TRANSITION_DURATION;
 
     const loop = (now: number) => {
-      const elapsed = now - switchTime;
-
-      // 稳定阶段结束 → 切换到下一个预设
-      if (elapsed >= HOLD_DURATION + TRANSITION_DURATION) {
-        // 保存当前稳定态的值
-        const currPreset = EXPRESSION_PRESETS[currentIndex];
-        for (const key of Object.keys(stableBs)) {
-          stableBs[key] = currPreset.bs[key] || 0;
-        }
-
-        currentIndex = (currentIndex + 1) % EXPRESSION_PRESETS.length;
-        switchTime = now;
-        debugOnce = true;
-      }
-
-      const reElapsed = now - switchTime; // 重新计算（切换后归零）
-
+      // 调试台与 OBS 共用系统时钟，切换标签页或重连后仍显示同一表情。
+      const elapsed = preset === 'loop' ? Date.now() : Math.max(0, now - start);
+      const step = Math.floor(elapsed / duration);
+      const currentIndex = step % EXPRESSION_PRESETS.length;
+      const previous = Math.max(0, step - 1) % EXPRESSION_PRESETS.length;
+      const stableBs = EXPRESSION_PRESETS[previous].bs;
+      const reElapsed = elapsed % duration;
       const currPreset = EXPRESSION_PRESETS[currentIndex];
-      const bs = blankBlendshapes();
+      const bs = { ...blankBlendshapes };
 
       if (reElapsed < TRANSITION_DURATION) {
         // ── 过渡阶段：从 stableBs lerp 到 currPreset ──
@@ -167,22 +126,11 @@ const LocalArkitsSimulator: React.FC<Props> = ({ frameRef, enabled }) => {
           bs[key] = from + (to - from) * easedT;
         }
 
-        if (debugOnce) {
-          console.log(
-            `[LocalArkitsSimulator] 🔄 过渡: ${EXPRESSION_PRESETS[(currentIndex - 1 + EXPRESSION_PRESETS.length) % EXPRESSION_PRESETS.length].name} → ${currPreset.name}`
-          );
-          debugOnce = false;
-        }
       } else {
         // ── 稳定阶段：直接输出目标值 ──
         for (const [key, value] of Object.entries(currPreset.bs)) {
           bs[key] = value;
         }
-      }
-
-      // 更新上一帧缓存
-      for (const key of Object.keys(prevBs)) {
-        prevBs[key] = bs[key];
       }
 
       frameRef.current = {
@@ -201,7 +149,9 @@ const LocalArkitsSimulator: React.FC<Props> = ({ frameRef, enabled }) => {
       frameRef.current = null;
       console.log('[LocalArkitsSimulator] ⏹ 已停止');
     };
-  }, [enabled, frameRef]);
+  }, [enabled, frameRef, preset]);
+
+  if (preset) return null;
 
   return (
     <div

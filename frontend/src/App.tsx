@@ -13,9 +13,15 @@ import ArkitsDriver from './components/ArkitsDriver';
 import CameraPreview from './components/CameraPreview';
 import LocalArkitsSimulator from './components/LocalArkitsSimulator';
 import type { ArkitsFrame } from './components/VrmModel';
+import ObsControl from './components/ObsControl';
+import type { Output } from './utils/obs';
 
 // ── 后端 WebSocket 地址（在线模式时使用）──
 const SERVER_URL = 'http://localhost:5000';
+const control = window.location.pathname === '/obs-control';
+const inObs = 'obsstudio' in window;
+const obsMode = !control && (inObs || new URLSearchParams(window.location.search).get('obs') === '1');
+const role = control ? 'control' : inObs ? 'obs' : obsMode ? 'preview' : undefined;
 
 function LoadingFallback() {
   return (
@@ -29,12 +35,15 @@ function LoadingFallback() {
 export default function App() {
   // 共享引用：数据源写入最新帧 → VrmModel 每帧消费
   const frameRef = useRef<ArkitsFrame | null>(null);
+  const testFrame = useRef<ArkitsFrame | null>(null);
+  const [output, setOutput] = useState<Output>({ preset: 'live', connected: false });
+  const testing = output.preset !== 'live';
 
   // 模式：true = 在线（WebSocket），false = 本地模拟
-  const [onlineMode, setOnlineMode] = useState(false);
+  const [onlineSelected, setOnlineMode] = useState(false);
+  const onlineMode = control || obsMode || onlineSelected;
 
-  return (
-    <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
+  const stage = (
       <Canvas
         camera={{ position: [0, 1.55, 1.0], fov: 30 }}
         style={{ background: '#1a1a1a' }}
@@ -45,20 +54,35 @@ export default function App() {
         <Suspense fallback={<LoadingFallback />}>
           <VrmModel
             url="/models/avatar.vrm"
-            frameRef={frameRef}
+            frameRef={testing ? testFrame : frameRef}
           />
         </Suspense>
 
-        <OrbitControls
+        {!control && <OrbitControls
           target={[0, 1.55, 0]}
           enablePan={false}
           minDistance={0.5}
           maxDistance={2.0}
-        />
+        />}
       </Canvas>
+  );
+
+  const driver = (
+    <ArkitsDriver serverUrl={SERVER_URL} frameRef={frameRef} hideControls={obsMode}
+      role={role} onOutput={role ? setOutput : undefined} testing={testing} />
+  );
+  const simulator = testing && <LocalArkitsSimulator frameRef={testFrame} enabled preset={output.preset} />;
+  if (control) {
+    return <ObsControl stage={stage} output={output}>{driver}{simulator}</ObsControl>;
+  }
+
+  return (
+    <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
+      {stage}
+      {simulator}
 
       {/* ── 模式切换按钮 ── */}
-      <div
+      {!obsMode && <div
         style={{
           position: 'absolute',
           bottom: 16,
@@ -103,12 +127,12 @@ export default function App() {
         >
           🌐 在线驱动
         </button>
-      </div>
+      </div>}
 
       {/* ── 数据源 ── */}
-      {onlineMode && <CameraPreview />}
+      {onlineMode && !obsMode && <CameraPreview />}
       {onlineMode ? (
-        <ArkitsDriver serverUrl={SERVER_URL} frameRef={frameRef} />
+        driver
       ) : (
         <LocalArkitsSimulator frameRef={frameRef} enabled={true} />
       )}
