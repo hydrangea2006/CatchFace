@@ -9,7 +9,13 @@ import { train, poses, personalize } from '../utils/personalize';
 import { io, Socket } from 'socket.io-client';
 import type { ArkitsFrame } from './VrmModel';
 
-const calibrationUrl = '/__catchface/calibration';
+import { blankBlendshapes, calibrationUrl, type Output } from '../utils/obs';
+
+const neutralFrame: ArkitsFrame = {
+  timestamp: 0,
+  head: { rotation: { x: 0, y: 0, z: 0 }, position: [0, 0, 0] },
+  blendshapes: { ...blankBlendshapes, roundVowel: 0 },
+};
 type Calibration = {
   origin: ArkitsFrame['head'] | null;
   eyeCenter: { x: number; y: number };
@@ -17,6 +23,9 @@ type Calibration = {
 };
 
 interface Props {
+  role?: 'control' | 'obs' | 'preview';
+  onOutput?: (output: Output) => void;
+  testing?: boolean;
   hideControls?: boolean;
   /** 后端 WebSocket 地址，例如 "http://localhost:5000" */
   serverUrl: string;
@@ -24,7 +33,7 @@ interface Props {
   frameRef: React.RefObject<ArkitsFrame | null>;
 }
 
-const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef, hideControls }) => {
+const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef, hideControls, role, onOutput, testing }) => {
   const [status, setStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
   const recenter = useRef(false);
   const pending = useRef(Promise.resolve());
@@ -74,7 +83,19 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef, hideControls }) =>
       reconnectionDelay: 1000,
     });
 
-    const updates = new EventSource(calibrationUrl);
+    if (role) frameRef.current = neutralFrame;
+    const updates = new EventSource(role ? calibrationUrl + '?role=' + role : calibrationUrl);
+    if (onOutput) {
+      updates.addEventListener('output', event => {
+        const output: Output = JSON.parse(event.data);
+        if (output.preset !== 'live' && session.current) {
+          session.current = null;
+          setTraining(false);
+          setHint(profile.current ? '已校准' : '');
+        }
+        onOutput(output);
+      });
+    }
     updates.onmessage = event => {
       const state: Calibration = JSON.parse(event.data);
       origin.current = state.origin;
@@ -84,7 +105,10 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef, hideControls }) =>
       lipSamples.current = [];
       if (!session.current) setHint(state.profile ? '已校准' : '');
     };
-    updates.onerror = () => setSyncError(true);
+    updates.onerror = () => {
+      setSyncError(true);
+      onOutput?.({ connected: false, preset: 'live' });
+    };
     updates.onopen = () => setSyncError(false);
 
     socket.on('connect', () => {
@@ -96,6 +120,7 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef, hideControls }) =>
     let last = performance.now();
     const timer = window.setInterval(() => {
       const now = performance.now();
+      if (role && !count) frameRef.current = neutralFrame;
       setFps(Math.round(count * 1000 / (now - last)));
       count = 0;
       last = now;
@@ -180,12 +205,13 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef, hideControls }) =>
       socket.removeAllListeners();
       socket.disconnect();
     };
-  }, [serverUrl, frameRef]);
+  }, [serverUrl, frameRef, role, onOutput]);
 
   if (hideControls) return null;
 
   return (
     <div
+      className="face-controls"
       style={{
         position: 'absolute',
         top: 10,
@@ -222,8 +248,8 @@ const ArkitsDriver: React.FC<Props> = ({ serverUrl, frameRef, hideControls }) =>
           : '未连接'}
       <strong aria-live="polite">{hint}</strong>
       {syncError && <span role="alert">校准同步失败</span>}
-      <button disabled={training || !fps} onClick={() => { recenter.current = true; }}>头部回中</button>
-      <button disabled={!training && !fps} onClick={toggleTraining}>
+      <button disabled={testing || training || !fps} onClick={() => { recenter.current = true; }}>头部回中</button>
+      <button disabled={!training && (testing || !fps)} onClick={toggleTraining}>
         {training ? '取消' : '个人校准'}
       </button>
       {!training && hint && <button onClick={() => {

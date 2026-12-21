@@ -1,0 +1,58 @@
+.studio {
+  height: 100%;
+  overflow: auto;
+  padding: 0 clamp(18px, 4vw, 72px) 36px;
+  background: #101216;
+  color: #f2f5f7;
+  font: 14px/1.6 system-ui, sans-serif;
+}
+.studio header, .studio-grid { max-width: 1450px; margin: auto; }
+.studio header, .stage-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.studio header { padding: 22px 0; border-bottom: 1px solid #30353c; }
+.studio h1 { font-size: 21px; margin: 0; }
+.studio h1 span { color: #65727a; margin: 0 8px; font-weight: 400; }
+.studio h2 { font-size: 16px; margin: 24px 0 12px; }
+.studio p { color: #a4afbc; font-size: 13px; margin: 12px 0 0; }
+.studio [role=alert] { color: #ffb4a5; }
+.studio a { color: #85e7d3; text-decoration: none; }
+.studio a:hover { text-decoration: underline; }
+.source-status { color: #f2bf76; font-size: 13px; }
+.source-status[data-connected=true] { color: #85e7d3; }
+.source-status::before { content: ''; display: inline-block; background: currentColor; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; }
+.studio-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 27vw, 400px); gap: 32px; padding-top: 28px; }
+.stage { aspect-ratio: 16/9; border-radius: 12px; overflow: hidden; background: #1a1a1a; }
+.stage-caption { padding: 14px 0; border-bottom: 1px solid #30353c; }
+.monitor h2:first-child { margin-top: 0; }
+.studio .camera-preview { position: static; }
+.studio .camera-preview canvas { width: 100%; }
+.studio .face-controls {
+  position: static !important;
+  flex-wrap: wrap;
+  background: transparent !important;
+  font-size: 14px !important;
+  padding: 0 !important;
+}
+.studio .face-controls strong { width: 100%; color: #85e7d3; }
+.preset-list { display: flex; gap: 8px; flex-wrap: wrap; }
+.studio button {
+  padding: 9px 15px;
+  border-radius: 8px;
+  border: 1px solid #39404b;
+  background: #23272f;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.studio button:hover:enabled { border-color: #85e7d3; }
+.studio button[aria-pressed=true] { background: #86e8d4; color: #112c28; border-color: transparent; }
+.studio button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 850px) {
+  .studio-grid { grid-template-columns: minmax(0, 1fr); }
+  .studio .camera-preview { max-width: 400px; }
+}
